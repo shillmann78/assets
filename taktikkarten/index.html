@@ -171,11 +171,11 @@ const WAIT_OPEN=["Beobachtet: Hält ein Team seine Regel ein? Gebt danach eine R
 /* ============ Zustand ============ */
 const LS="tk-halle-v1";
 function defState(){return{v:1,view:"setup",
-  settings:{players:14,teams:3,field:4,fields:1,minutes:40,pause:60,passes:0,validity:"half",secret:true,cats:{G:true,M:true,U:true},maxLvl:3,bande:false,allCard:true},
+  settings:{players:14,teams:3,field:4,fields:1,minutes:40,pause:60,schedule:"double",gameLen:0,validity:"half",secret:true,cats:{G:true,M:true,U:true},maxLvl:3,bande:false,allCard:true},
   roster:[],useRoster:false,
   teams:[{name:"Rot",color:"rot"},{name:"Blau",color:"blau"},{name:"Gelb",color:"gelb"},{name:"Grün",color:"gruen"}],
   assign:null,tour:null}}
-let S=load();
+let S=load();S.settings=Object.assign(defState().settings,S.settings);delete S.settings.passes;
 function load(){try{const s=JSON.parse(localStorage.getItem(LS));if(s&&s.v===1)return Object.assign(defState(),s)}catch(e){}return defState()}
 function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
 const $=s=>document.querySelector(s);
@@ -197,18 +197,18 @@ function baseRounds(n,fields){
 function plan(st){
   const n=st.teams,f=(n===4?st.fields:1),base=baseRounds(n,f);const T=st.minutes*60,P=st.pause;
   const len=k=>{const s=base.length*k;return Math.floor((T-(s-1)*P)/s/30)*30};
-  let k=st.passes;if(!k){k=1;for(let x=4;x>=1;x--){if(len(x)>=240){k=x;break}}}
-  const L=Math.max(60,len(k));const slots=[];
+  const k=st.schedule==="single"?1:2;
+  const L=st.gameLen>0?st.gameLen*60:Math.max(60,len(k));const slots=[];
   for(let p=0;p<k;p++)base.forEach(r=>slots.push(r.map(([a,b])=>p%2?[b,a]:[a,b])));
   const games=slots.length*f;const per=Array(n).fill(0);slots.forEach(r=>r.forEach(([a,b])=>{per[a]++;per[b]++}));
   const play=per[0]*L/60, total=(slots.length*L+(slots.length-1)*P)/60;
-  return{k,L,slots,fields:f,games,per,playMin:play,totalMin:total,waitPct:Math.round(100*(1-per[0]/slots.length))};
+  return{k,L,slots,fields:f,games,per,playMin:play,totalMin:total,over:total>st.minutes+0.01,waitPct:Math.round(100*(1-per[0]/slots.length))};
 }
 function ballMin(st,p){const pl=plan(st);const sz=sizes(st.teams,p);const avg=p/st.teams;const onField=Math.min(st.field+1,avg);return pl.playMin*onField/avg}
 function phaseOf(i,pl,validity){if(validity==="all")return 0;if(validity==="game")return i;
   if(pl.k%2===0)return Math.floor(i/(pl.slots.length/2))>=1?1:0;return i<Math.ceil(pl.slots.length/2)?0:1}
 function phaseCount(pl,v){return v==="all"?1:v==="game"?pl.slots.length:2}
-function phaseName(ph,v){return v==="all"?"Turnier":v==="game"?"Spiel "+(ph+1):(ph===0?"Hinrunde":"Rückrunde")}
+function phaseName(ph,v){const dbl=S.tour?S.tour.k===2:S.settings.schedule!=="single";return v==="all"?"Turnier":v==="game"?"Spiel "+(ph+1):dbl?(ph===0?"Hinrunde":"Rückrunde"):(ph===0?"1. Hälfte":"2. Hälfte")}
 
 /* ============ Karten ziehen ============ */
 function hasSub(i){const t=S.tour;return t.sizes[i]>t.st.field+1}
@@ -317,13 +317,16 @@ function renderSetup(){const st=S.settings;if(st.teams===3)st.fields=1;const p=p
   <div class="box">
     <div class="field"><label>Netto-Turnierzeit (ohne Umziehen, Aufbau, Aufwärmen)</label><div class="stepper"><button data-st="minutes" data-d="-5">−</button><span class="val">${st.minutes}′</span><button data-st="minutes" data-d="5">+</button></div></div>
     <div class="field"><label>Wechselpause zwischen den Spielen</label>${seg("pause",[[30,"30 s"],[60,"60 s"],[90,"90 s"]],st.pause)}</div>
-    <div class="field"><label>Durchgänge „jeder gegen jeden“</label>${seg("passes",[[0,"Auto"],[1,"1×"],[2,"2×"],[3,"3×"]],st.passes)}</div>
+    <div class="field"><label>Spielplan</label>${seg("schedule",[["single","Einfach (1× jeder gegen jeden)"],["double","Hin- &amp; Rückrunde (2×)"]],st.schedule)}</div>
+    <div class="field"><label>Spiellänge</label>${seg("gameLen",[[0,"Auto"],[6,"6′"],[8,"8′"],[10,"10′"],[12,"12′"]],st.gameLen)}
+      <div class="muted mt">Auto = die Netto-Zeit wird gleichmäßig auf alle Spiele verteilt.</div></div>
   </div>
   <div class="box summary">
     <h3 style="color:#c7cbe0">Plan</h3>
     <div class="big">${pl.slots.length} ${pl.fields===2?"Runden":"Spiele"} à ${fmt(pl.L*1000)} min</div>
-    <div class="muted">${pl.k}× jeder gegen jeden · ${pl.games} Spiele gesamt · Dauer ${Math.round(pl.totalMin)} min<br>
+    <div class="muted">${pl.k===2?"Hin- &amp; Rückrunde":"Einfach"} · ${pl.games} Spiele gesamt · Dauer ${Math.round(pl.totalMin)} min${st.validity==="half"?` · Kartenwechsel nach ${pl.fields===2?"Runde":"Spiel"} ${pl.k===2?pl.slots.length/2:Math.ceil(pl.slots.length/2)}`:""}<br>
     Jedes Team spielt ${pl.per[0]}× (${Math.round(pl.playMin)} min) und wartet ${pl.waitPct} % der Zeit.</div>
+    ${pl.over?`<div class="hint warnbox" style="color:var(--ink)">Passt nicht: ${Math.round(pl.totalMin)} min statt ${st.minutes} min Netto-Zeit. Kürzere Spiele, „Einfach“ oder kürzere Wechselpause wählen.</div>`:""}
     <table class="mt"><tr><th>Variante</th><th>Spielzeit/Team</th><th>Wartezeit</th><th>Ballzeit*</th></tr>
     ${alt.map(a=>`<tr class="${a.n===st.teams&&a.f===(st.teams===3?1:st.fields)?"best":""}"><td>${a.n} Teams · ${a.f===2?"2 Felder":"1 Feld"}</td><td>${Math.round(a.q.playMin)}′</td><td>${a.q.waitPct} %</td><td>${Math.round(a.bm)}′</td></tr>`).join("")}</table>
     <div class="muted mt" style="font-size:12px">* Minuten, die eine Spielerin im Schnitt auf dem Feld steht, bei ${p} Anwesenden und ${st.field} + TW pro Team.</div>
@@ -340,7 +343,7 @@ function renderSetup(){const st=S.settings;if(st.teams===3)st.fields=1;const p=p
     <div class="muted">${pool} Karten im Pool${pool<st.teams?" – <b style=color:var(--warn)>zu wenige für alle Teams</b>":""}.</div>
   </div>`;
   const app=$("#app");
-  bindSegs(app,(k,v)=>{if(k==="useRoster"){S.useRoster=v==="1";S.assign=null}else{st[k]=(k==="validity")?v:Number(v);if(k==="teams"||k==="field")S.assign=null}save();render()});
+  bindSegs(app,(k,v)=>{if(k==="useRoster"){S.useRoster=v==="1";S.assign=null}else{st[k]=(k==="validity"||k==="schedule")?v:Number(v);if(k==="teams"||k==="field")S.assign=null}save();render()});
   app.querySelectorAll("[data-st]").forEach(b=>b.onclick=()=>{const k=b.dataset.st,d=Number(b.dataset.d);st[k]=Math.max(k==="minutes"?15:4,Math.min(k==="minutes"?55:40,st[k]+d));S.assign=null;save();render()});
   app.querySelectorAll("[data-tg]").forEach(b=>b.onclick=()=>{st[b.dataset.tg]=!st[b.dataset.tg];save();render()});
   app.querySelectorAll("[data-cat]").forEach(b=>b.onclick=()=>{const k=b.dataset.cat;st.cats[k]=!st.cats[k];if(!Object.values(st.cats).some(Boolean))st.cats[k]=true;save();render()});
