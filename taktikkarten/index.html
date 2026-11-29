@@ -171,11 +171,11 @@ const WAIT_OPEN=["Beobachtet: Hält ein Team seine Regel ein? Gebt danach eine R
 /* ============ Zustand ============ */
 const LS="tk-halle-v1";
 function defState(){return{v:1,view:"setup",
-  settings:{players:14,teams:3,field:4,fields:1,minutes:40,pause:60,schedule:"double",gameLen:0,validity:"half",secret:true,cats:{G:true,M:true,U:true},maxLvl:3,bande:false,allCard:true},
+  settings:{players:14,teams:3,field:4,fields:1,minutes:40,pause:60,schedule:"double",gameLen:0,validity:"half",secret:true,cats:{G:true,M:true,U:true},maxLvl:3,bande:false,allCount:1,allSrc:"mix",teamCards:true},
   roster:[],useRoster:false,
   teams:[{name:"Rot",color:"rot"},{name:"Blau",color:"blau"},{name:"Gelb",color:"gelb"},{name:"Grün",color:"gruen"}],
   assign:null,tour:null}}
-let S=load();S.settings=Object.assign(defState().settings,S.settings);delete S.settings.passes;
+let S=load();S.settings=Object.assign(defState().settings,S.settings);delete S.settings.passes;if("allCard"in S.settings){S.settings.allCount=S.settings.allCard?1:0;delete S.settings.allCard}
 function load(){try{const s=JSON.parse(localStorage.getItem(LS));if(s&&s.v===1)return Object.assign(defState(),s)}catch(e){}return defState()}
 function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
 const $=s=>document.querySelector(s);
@@ -215,15 +215,19 @@ function hasSub(i){const t=S.tour;return t.sizes[i]>t.st.field+1}
 function eligible(i){const st=S.tour.st;return CARDS.filter(c=>c.cat!=="K"&&st.cats[c.cat]&&c.lvl<=st.maxLvl&&(!c.needsSub||hasSub(i)))}
 function pickFor(i,exclude){const t=S.tour;let pool=eligible(i).filter(c=>!exclude.has(c.id));
   const fresh=pool.filter(c=>!t.history[i].includes(c.id));if(fresh.length)pool=fresh;return pool.length?rnd(pool).id:null}
-function drawPhase(ph){const t=S.tour;if(t.cards[ph])return;const used=new Set();t.cards[ph]=[];
-  for(let i=0;i<t.n;i++){const id=pickFor(i,used);t.cards[ph][i]=id;if(id){used.add(id);t.history[i].push(id)}}
-  if(t.st.allCard){const pool=CARDS.filter(c=>c.cat==="K"&&!t.allHist.includes(c.id));const id=(pool.length?rnd(pool):rnd(CARDS.filter(c=>c.cat==="K"))).id;t.all[ph]=id;t.allHist.push(id)}}
-function joker(i,ph){const t=S.tour;if(t.joker[i])return;const used=new Set(t.cards[ph].filter(Boolean));const id=pickFor(i,used);if(!id)return;t.cards[ph][i]=id;t.history[i].push(id);t.joker[i]=true;save();render()}
+function pickPublic(cat,used){const st=S.tour.st;const ok=c=>!used.has(c.id)&&(cat==="K"?c.cat==="K":c.cat!=="K"&&st.cats[c.cat]&&c.lvl<=st.maxLvl&&!c.needsSub);
+  let pool=CARDS.filter(c=>ok(c)&&!S.tour.allHist.includes(c.id));if(!pool.length)pool=CARDS.filter(ok);return pool.length?rnd(pool).id:null}
+function drawPhase(ph){const t=S.tour;if(t.cards[ph])return;const used=new Set();t.cards[ph]=[];t.all[ph]=[];
+  for(let j=0;j<(t.st.allCount||0);j++){const src=t.st.allSrc;const cat=src==="comm"?"K":src==="tactic"?"T":(j===0?"K":"T");
+    const id=pickPublic(cat,used);if(id){used.add(id);t.all[ph].push(id);t.allHist.push(id)}}
+  if(t.st.teamCards)for(let i=0;i<t.n;i++){const id=pickFor(i,used);t.cards[ph][i]=id;if(id){used.add(id);t.history[i].push(id)}}}
+function allIds(ph){const a=S.tour.all[ph];return Array.isArray(a)?a:a?[a]:[]}
+function joker(i,ph){const t=S.tour;if(t.joker[i])return;const used=new Set([...t.cards[ph].filter(Boolean),...allIds(ph)]);const id=pickFor(i,used);if(!id)return;t.cards[ph][i]=id;t.history[i].push(id);t.joker[i]=true;save();render()}
 function ruleText(c,st){return st.bande&&c.ruleBande?c.ruleBande:c.rule}
 
 /* ============ Turnier ============ */
 function startTournament(){
-  const st=JSON.parse(JSON.stringify(S.settings));if(st.teams===3)st.fields=1;if(st.validity==="game")st.secret=false;
+  const st=JSON.parse(JSON.stringify(S.settings));if(st.teams===3)st.fields=1;if(st.validity==="game"||!st.teamCards)st.secret=false;
   const pl=plan(st);const n=st.teams;
   S.tour={st,n,sizes:teamSizes(),teams:S.teams.slice(0,n).map(t=>({...t})),slots:pl.slots,L:pl.L,k:pl.k,
     np:phaseCount(pl,st.validity),cards:{},all:{},history:Array.from({length:n},()=>[]),allHist:[],joker:Array(n).fill(false),
@@ -335,15 +339,19 @@ function renderSetup(){const st=S.settings;if(st.teams===3)st.fields=1;const p=p
   <div class="box">
     <div class="field"><label>Karten gelten …</label>${seg("validity",[["all","ganzes Turnier"],["half","pro Hälfte ★"],["game","jedes Spiel"]],st.validity)}
       <div class="muted mt">★ Empfehlung: 2–3 Spiele mit derselben Regel, dann ein neuer Reiz.</div></div>
-    <div class="toggle"><div><b>Geheimauftrag</b><div class="muted">Karte nur die Kapitänin sehen lassen, Auflösung zur Halbzeit (+1 Punkt fürs Erraten)</div></div><button class="sw ${st.secret&&st.validity!=="game"?"on":""}" data-tg="secret" ${st.validity==="game"?"disabled":""}></button></div>
-    <div class="toggle"><div><b>Karte für alle</b><div class="muted">Zusätzlich eine Kommunikations-Karte für alle Teams</div></div><button class="sw ${st.allCard?"on":""}" data-tg="allCard"></button></div>
+    <div class="toggle" ${st.teamCards?"":"hidden"}><div><b>Geheimauftrag</b><div class="muted">Karte nur die Kapitänin sehen lassen, Auflösung zur Halbzeit (+1 Punkt fürs Erraten)</div></div><button class="sw ${st.secret&&st.validity!=="game"?"on":""}" data-tg="secret" ${st.validity==="game"?"disabled":""}></button></div>
+    <div class="toggle"><div><b>Teamkarten</b><div class="muted">Jedes Team bekommt eine eigene Karte</div></div><button class="sw ${st.teamCards?"on":""}" data-tg="teamCards"></button></div>
+    <div class="field"><label>Öffentliche Karten (gelten für alle Teams)</label>${seg("allCount",[[0,"keine"],[1,"1"],[2,"2"],[3,"3"]],st.allCount)}
+      ${st.allCount>0?`<div class="mt">${seg("allSrc",[["mix","1 Kommunikation + Taktik"],["tactic","nur Taktik"],["comm","nur Kommunikation"]],st.allSrc)}</div>`:""}
+      ${st.allCount+(st.teamCards?1:0)>=3?`<div class="hint warnbox mt">Jedes Team spielt dann mit ${st.allCount+(st.teamCards?1:0)} Regeln gleichzeitig. Das klappt meist nur, wenn die Karten schon bekannt sind. Für neue Karten lieber höchstens 2.</div>`:""}
+      ${!st.teamCards&&st.allCount===0?`<div class="hint warnbox mt">Ohne Team- und öffentliche Karten wird frei gespielt.</div>`:""}</div>
     <div class="toggle"><div><b>Halle mit Bande</b><div class="muted">Bande-Varianten verwenden</div></div><button class="sw ${st.bande?"on":""}" data-tg="bande"></button></div>
     <div class="field"><label>Kategorien</label><div class="chips">${["G","M","U"].map(k=>`<button class="chip ${st.cats[k]?"on":""}" data-cat="${k}">${CATS[k]}</button>`).join("")}</div></div>
     <div class="field"><label>Höchstes Level</label>${seg("maxLvl",[[1,"Level 1"],[2,"bis 2"],[3,"bis 3"]],st.maxLvl)}</div>
     <div class="muted">${pool} Karten im Pool${pool<st.teams?" – <b style=color:var(--warn)>zu wenige für alle Teams</b>":""}.</div>
   </div>`;
   const app=$("#app");
-  bindSegs(app,(k,v)=>{if(k==="useRoster"){S.useRoster=v==="1";S.assign=null}else{st[k]=(k==="validity"||k==="schedule")?v:Number(v);if(k==="teams"||k==="field")S.assign=null}save();render()});
+  bindSegs(app,(k,v)=>{if(k==="useRoster"){S.useRoster=v==="1";S.assign=null}else{st[k]=(k==="validity"||k==="schedule"||k==="allSrc")?v:Number(v);if(k==="teams"||k==="field")S.assign=null}save();render()});
   app.querySelectorAll("[data-st]").forEach(b=>b.onclick=()=>{const k=b.dataset.st,d=Number(b.dataset.d);st[k]=Math.max(k==="minutes"?15:4,Math.min(k==="minutes"?55:40,st[k]+d));S.assign=null;save();render()});
   app.querySelectorAll("[data-tg]").forEach(b=>b.onclick=()=>{st[b.dataset.tg]=!st[b.dataset.tg];save();render()});
   app.querySelectorAll("[data-cat]").forEach(b=>b.onclick=()=>{const k=b.dataset.cat;st.cats[k]=!st.cats[k];if(!Object.values(st.cats).some(Boolean))st.cats[k]=true;save();render()});
@@ -377,11 +385,11 @@ function bindHold(){document.querySelectorAll("[data-hold]").forEach(el=>{const 
   const on=e=>{e.preventDefault();sh.hidden=false;el.hidden=true};const off=()=>{sh.hidden=true;el.hidden=false};
   el.addEventListener("pointerdown",on);sh.addEventListener("pointerleave",off);sh.addEventListener("pointercancel",off)});
   document.querySelectorAll("[data-jk]").forEach(b=>b.onclick=()=>joker(+b.dataset.jk,S.tour.ph))}
-function allCardHTML(ph){const t=S.tour;if(!t.st.allCard||!t.all[ph])return"";return`<h3>Karte für alle</h3>${cardHTML(card(t.all[ph]),t.st)}`}
+function allCardHTML(ph){const t=S.tour,ids=allIds(ph);if(!ids.length)return"";return`<h3>${ids.length>1?"Öffentliche Karten":"Öffentliche Karte"} – gelten für alle</h3>${ids.map(id=>cardHTML(card(id),t.st)).join("")}`}
 function renderDraw(){const t=S.tour,ph=t.ph;
   $("#app").innerHTML=`<h2>Auslosung · ${phaseName(ph,t.st.validity)}</h2>
   ${t.st.secret?`<div class="hint">Gib das Handy jeder Kapitänin kurz: Karte gedrückt halten, ansehen, loslassen. Die anderen Teams sollen den Auftrag später erraten.</div>`:""}
-  ${allCardHTML(ph)}<h3 class="mt">Teamkarten</h3>${t.teams.map((_,i)=>teamCardBlock(i,ph,{joker:true})).join("")}
+  ${allCardHTML(ph)}${t.st.teamCards?`<h3 class="mt">Teamkarten</h3>${t.teams.map((_,i)=>teamCardBlock(i,ph,{joker:true})).join("")}`:""}
   <div class="muted">Jedes Team hat einen Joker für das ganze Turnier.</div>`;
   bindHold();foot(`<button class="btn" id="next">Zum ${t.cur===0?"ersten ":""}Spiel</button>`);
   $("#next").onclick=()=>{t.stage=t.cur===0?"play":"pause";if(t.stage==="pause"){t.pauseEnd=Date.now()+t.st.pause*1000;t.pauseBeeped=false}save();render();scrollTo(0,0)}}
@@ -393,7 +401,7 @@ function renderPlay(){const t=S.tour,r=t.slots[t.cur],ph=curPhase();const left=t
   $("#app").innerHTML=`<div class="center mt"><span class="pill">${phaseName(ph,t.st.validity)}</span> <span class="pill">${t.st.fields===2?"Runde":"Spiel"} ${t.cur+1} von ${t.slots.length}</span></div>
   <div class="clock ${left<=30000?"low":""}" id="clock">${fmt(left)}</div>
   <div class="ctrl">${t.timer.running?`<button class="btn sec" id="tp">Pause</button>`:`<button class="btn" id="ts">${left<=0?"Abgelaufen":"Start"}</button>`}<button class="btn sec" id="tm" style="flex:.45">−30 s</button><button class="btn sec" id="tpl" style="flex:.45">+30 s</button></div>
-  ${t.st.allCard&&t.all[ph]?`<div class="hint mt"><b>Für alle: ${esc(card(t.all[ph]).name)}</b> – ${esc(ruleText(card(t.all[ph]),t.st))}</div>`:""}
+  ${allIds(ph).map(id=>`<div class="hint mt"><b>Für alle: ${esc(card(id).name)}</b> – ${esc(ruleText(card(id),t.st))}</div>`).join("")}
   ${r.map(([a,b],g)=>{const res=t.results[t.cur][g];return`<div class="game mt"><div class="gh">${t.st.fields===2?"Feld "+(g+1):"Spiel"}</div><div class="sides">
     ${[[a,"a"],[b,"b"]].map(([i,s])=>`<div class="side"><div class="tn" style="${teamStyle(t.teams[i])}">${esc(t.teams[i].name)}</div><div class="sc">${score(res[s])}</div>
     <div class="sbtns"><button class="plus" data-pt="${g}:${s}:1">Tor +1</button><button class="plus" data-pt="${g}:${s}:2">Sonder +2</button><button data-pt="${g}:${s}:1">Bonus +1</button><button data-pt="${g}:${s}:0" ${res[s].length?"":"disabled"}>↶ zurück</button></div>
@@ -409,9 +417,10 @@ function renderPlay(){const t=S.tour,r=t.slots[t.cur],ph=curPhase();const left=t
 function renderPause(){const t=S.tour,prev=t.slots[t.cur-1]||[],nx=t.slots[t.cur],ph=curPhase(),pph=phaseOf(t.cur-1,{k:t.k,slots:t.slots},t.st.validity);
   const played=[...new Set(prev.flat())];
   $("#app").innerHTML=`<h2 class="center">Wechselpause</h2><div class="clock" id="pclock">${fmt(t.pauseEnd-Date.now())}</div>
-  <div class="box"><h3>Coachingfragen an die Teams von eben</h3>${played.map(i=>{const c=card(t.cards[pph]&&t.cards[pph][i]);return c?`<div class="mt"><span class="pill" style="${teamStyle(t.teams[i])}">${esc(t.teams[i].name)}</span> ${esc(c.q)}</div>`:""}).join("")}
+  <div class="box"><h3>Coachingfragen zum Spiel eben</h3>${played.map(i=>{const c=card(t.cards[pph]&&t.cards[pph][i]);return c?`<div class="mt"><span class="pill" style="${teamStyle(t.teams[i])}">${esc(t.teams[i].name)}</span> ${esc(c.q)}</div>`:""}).join("")}
+  ${allIds(pph).map(id=>`<div class="mt"><span class="pill">Alle · ${esc(card(id).name)}</span> ${esc(card(id).q)}</div>`).join("")}
   ${t.st.secret?`<div class="muted mt">Leise fragen – sonst ist der Geheimauftrag verraten.</div>`:""}</div>
-  ${t.st.validity==="game"?`<h3>Neue Karten</h3>${allCardHTML(ph)}${t.teams.map((_,i)=>teamCardBlock(i,ph,{joker:true})).join("")}`:""}
+  ${t.st.validity==="game"?`<h3>Neue Karten</h3>${allCardHTML(ph)}${t.st.teamCards?t.teams.map((_,i)=>teamCardBlock(i,ph,{joker:true})).join(""):""}`:""}
   <div class="box"><h3>Als Nächstes</h3>${nx.map(([a,b],g)=>`<div class="mt" style="font-size:18px;font-weight:700">${t.st.fields===2?`<span class="muted" style="font-size:13px">Feld ${g+1}</span> `:""}<span class="pill" style="${teamStyle(t.teams[a])};font-size:15px">${esc(t.teams[a].name)}</span> – <span class="pill" style="${teamStyle(t.teams[b])};font-size:15px">${esc(t.teams[b].name)}</span></div>`).join("")}</div>`;
   S.tour.ph=ph;bindHold();
   foot(`<button class="btn" id="kick">Anpfiff</button>`);$("#kick").onclick=()=>{t.stage="play";save();startTimer();scrollTo(0,0)}}
