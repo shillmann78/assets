@@ -221,6 +221,9 @@ function drawPhase(ph){const t=S.tour;if(t.cards[ph])return;const used=new Set()
   for(let j=0;j<(t.st.allCount||0);j++){const src=t.st.allSrc;const cat=src==="comm"?"K":src==="tactic"?"T":(j===0?"K":"T");
     const id=pickPublic(cat,used);if(id){used.add(id);t.all[ph].push(id);t.allHist.push(id)}}
   if(t.st.teamCards)for(let i=0;i<t.n;i++){const id=pickFor(i,used);t.cards[ph][i]=id;if(id){used.add(id);t.history[i].push(id)}}}
+function rerollPublic(ph,j){const t=S.tour,ids=allIds(ph).slice();if(j>=ids.length)return;
+  const used=new Set([...(t.cards[ph]||[]).filter(Boolean),...ids]);const src=t.st.allSrc;const cat=src==="comm"?"K":src==="tactic"?"T":(j===0?"K":"T");
+  const id=pickPublic(cat,used);if(!id)return;const h=t.allHist.lastIndexOf(ids[j]);if(h>=0)t.allHist.splice(h,1);ids[j]=id;t.allHist.push(id);t.all[ph]=ids}
 function allIds(ph){const a=S.tour.all[ph];return Array.isArray(a)?a:a?[a]:[]}
 function joker(i,ph){const t=S.tour;if(t.joker[i])return;const used=new Set([...t.cards[ph].filter(Boolean),...allIds(ph)]);const id=pickFor(i,used);if(!id)return;t.cards[ph][i]=id;t.history[i].push(id);t.joker[i]=true;save();render()}
 function ruleText(c,st){return st.bande&&c.ruleBande?c.ruleBande:c.rule}
@@ -385,13 +388,17 @@ function bindHold(){document.querySelectorAll("[data-hold]").forEach(el=>{const 
   const on=e=>{e.preventDefault();sh.hidden=false;el.hidden=true};const off=()=>{sh.hidden=true;el.hidden=false};
   el.addEventListener("pointerdown",on);sh.addEventListener("pointerleave",off);sh.addEventListener("pointercancel",off)});
   document.querySelectorAll("[data-jk]").forEach(b=>b.onclick=()=>joker(+b.dataset.jk,S.tour.ph))}
-function allCardHTML(ph){const t=S.tour,ids=allIds(ph);if(!ids.length)return"";return`<h3>${ids.length>1?"Öffentliche Karten":"Öffentliche Karte"} – gelten für alle</h3>${ids.map(id=>cardHTML(card(id),t.st)).join("")}`}
+function allCardHTML(ph,edit){const t=S.tour,ids=allIds(ph);if(!ids.length)return"";
+  return`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px"><h3 style="margin:0">${ids.length>1?"Öffentliche Karten":"Öffentliche Karte"} – gelten für alle</h3>${edit&&ids.length>1?`<button class="btn small" data-rp="all">Alle neu mischen</button>`:""}</div>
+  ${ids.map((id,j)=>cardHTML(card(id),t.st,edit?`<div class="mt"><button class="btn small sec" data-rp="${j}">Diese Karte neu ziehen</button></div>`:"")).join("")}`}
+function bindReroll(ph){document.querySelectorAll("[data-rp]").forEach(b=>b.onclick=()=>{const v=b.dataset.rp;
+  if(v==="all")allIds(ph).forEach((_,j)=>rerollPublic(ph,j));else rerollPublic(ph,+v);save();render()})}
 function renderDraw(){const t=S.tour,ph=t.ph;
   $("#app").innerHTML=`<h2>Auslosung · ${phaseName(ph,t.st.validity)}</h2>
   ${t.st.secret?`<div class="hint">Gib das Handy jeder Kapitänin kurz: Karte gedrückt halten, ansehen, loslassen. Die anderen Teams sollen den Auftrag später erraten.</div>`:""}
-  ${allCardHTML(ph)}${t.st.teamCards?`<h3 class="mt">Teamkarten</h3>${t.teams.map((_,i)=>teamCardBlock(i,ph,{joker:true})).join("")}`:""}
+  ${allCardHTML(ph,true)}${t.st.teamCards?`<h3 class="mt">Teamkarten</h3>${t.teams.map((_,i)=>teamCardBlock(i,ph,{joker:true})).join("")}`:""}
   <div class="muted">Jedes Team hat einen Joker für das ganze Turnier.</div>`;
-  bindHold();foot(`<button class="btn" id="next">Zum ${t.cur===0?"ersten ":""}Spiel</button>`);
+  bindHold();bindReroll(ph);foot(`<button class="btn" id="next">Zum ${t.cur===0?"ersten ":""}Spiel</button>`);
   $("#next").onclick=()=>{t.stage=t.cur===0?"play":"pause";if(t.stage==="pause"){t.pauseEnd=Date.now()+t.st.pause*1000;t.pauseBeeped=false}save();render();scrollTo(0,0)}}
 function cardLine(i){const t=S.tour,ph=curPhase(),c=card(t.cards[ph]&&t.cards[ph][i]);if(!c)return"";
   return t.st.secret?`<div class="secret" style="padding:8px;font-size:13px" data-hold="p${i}">Geheim – für Trainer gedrückt halten</div><div data-show="p${i}" hidden><b>${c.id} ${esc(c.name)}:</b> ${esc(ruleText(c,t.st))}</div>`:`<b>${c.id} ${esc(c.name)}:</b> ${esc(ruleText(c,t.st))}`}
@@ -420,9 +427,9 @@ function renderPause(){const t=S.tour,prev=t.slots[t.cur-1]||[],nx=t.slots[t.cur
   <div class="box"><h3>Coachingfragen zum Spiel eben</h3>${played.map(i=>{const c=card(t.cards[pph]&&t.cards[pph][i]);return c?`<div class="mt"><span class="pill" style="${teamStyle(t.teams[i])}">${esc(t.teams[i].name)}</span> ${esc(c.q)}</div>`:""}).join("")}
   ${allIds(pph).map(id=>`<div class="mt"><span class="pill">Alle · ${esc(card(id).name)}</span> ${esc(card(id).q)}</div>`).join("")}
   ${t.st.secret?`<div class="muted mt">Leise fragen – sonst ist der Geheimauftrag verraten.</div>`:""}</div>
-  ${t.st.validity==="game"?`<h3>Neue Karten</h3>${allCardHTML(ph)}${t.st.teamCards?t.teams.map((_,i)=>teamCardBlock(i,ph,{joker:true})).join(""):""}`:""}
+  ${t.st.validity==="game"?`<h3>Neue Karten</h3>${allCardHTML(ph,true)}${t.st.teamCards?t.teams.map((_,i)=>teamCardBlock(i,ph,{joker:true})).join(""):""}`:""}
   <div class="box"><h3>Als Nächstes</h3>${nx.map(([a,b],g)=>`<div class="mt" style="font-size:18px;font-weight:700">${t.st.fields===2?`<span class="muted" style="font-size:13px">Feld ${g+1}</span> `:""}<span class="pill" style="${teamStyle(t.teams[a])};font-size:15px">${esc(t.teams[a].name)}</span> – <span class="pill" style="${teamStyle(t.teams[b])};font-size:15px">${esc(t.teams[b].name)}</span></div>`).join("")}</div>`;
-  S.tour.ph=ph;bindHold();
+  S.tour.ph=ph;bindHold();bindReroll(ph);
   foot(`<button class="btn" id="kick">Anpfiff</button>`);$("#kick").onclick=()=>{t.stage="play";save();startTimer();scrollTo(0,0)}}
 function renderReveal(){const t=S.tour,ph=t.ph;t.guess[ph]=t.guess[ph]||{};
   $("#app").innerHTML=`<h2>Auflösung · ${phaseName(ph,t.st.validity)}</h2><div class="hint">Jedes Team tippt nacheinander, welchen Auftrag die anderen hatten. Dann aufdecken und markieren, wer richtig lag (+1 Punkt in der Tabelle).</div>
